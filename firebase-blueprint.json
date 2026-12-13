@@ -1,0 +1,584 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated staff member profile and role assignment for Bilkot.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "manager", "cashier", "viewer"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "pairedWithCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "UserSecuritySettings": {
+      "title": "UserSecuritySettings",
+      "description": "Private password/PIN lock configuration isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lockEnabled": {
+          "type": "boolean"
+        },
+        "pinHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "autoLockMinutes": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "lockEnabled", "pinHash", "autoLockMinutes", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "Admin-managed role invitation record for onboarding staff emails.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "enum": ["amul-main"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "manager", "cashier", "viewer"]
+        },
+        "invitedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "email", "displayName", "role", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Business profile, GST billing configuration, online store settings, and automated daily backup preferences.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "stateName": { "type": "string", "maxLength": 60 },
+        "invoicePrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "invoiceTheme": { "type": "string", "enum": ["classic", "modern", "minimal"] },
+        "autoBackupEnabled": { "type": "boolean" },
+        "backupRetentionDays": { "type": "number" },
+        "lastAutoBackupDate": { "type": "string", "maxLength": 20 },
+        "receiptLogoDataUrl": { "type": "string", "maxLength": 65000 },
+        "ratingQrUrl": { "type": "string", "maxLength": 260 },
+        "ratingQrLabel": { "type": "string", "maxLength": 48 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "upiPayeeName": { "type": "string", "maxLength": 100 },
+        "upiQrLabel": { "type": "string", "maxLength": 48 },
+        "storeEnabled": { "type": "boolean" },
+        "storeTagline": { "type": "string", "maxLength": 140 },
+        "updatedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "businessName", "gstin", "phone", "address",
+        "invoicePrefix", "autoBackupEnabled", "backupRetentionDays",
+        "lastAutoBackupDate", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory SKU with HSN/SAC, MRP, dual units, batch, expiry, serial numbers, and reorder threshold.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "barcode": { "type": "string", "maxLength": 60 },
+        "hsnCode": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "secondaryUnit": { "type": "string", "maxLength": 30 },
+        "conversionRate": { "type": "number" },
+        "secondarySellingPrice": { "type": "number" },
+        "mrp": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "minStockLevel": { "type": "number" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "batchNo": { "type": "string", "maxLength": 60 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "serialNumbers": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "sku", "name", "category", "unit",
+        "costPrice", "sellingPrice", "gstRate", "stockQty", "minStockLevel",
+        "supplierId", "supplierName", "batchNo", "expiryDate",
+        "isActive", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST/Non-GST Sale Invoice, POS Receipt, or Delivery Challan with CGST/SGST/IGST and E-Way/E-Invoice metadata.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "docType": { "type": "string", "enum": ["gst_invoice", "non_gst_invoice", "pos_receipt", "delivery_challan"] },
+        "taxSupplyType": { "type": "string", "enum": ["intrastate", "interstate"] },
+        "invoiceTheme": { "type": "string", "enum": ["classic", "modern", "minimal"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerGstin": { "type": "string", "maxLength": 20 },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Card", "Credit"] },
+        "status": { "type": "string", "enum": ["paid", "pending", "cancelled"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "ewayBillNo": { "type": "string", "maxLength": 40 },
+        "vehicleNo": { "type": "string", "maxLength": 30 },
+        "transporterName": { "type": "string", "maxLength": 100 },
+        "irn": { "type": "string", "maxLength": 80 },
+        "cashierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "invoiceNumber", "customerName", "customerPhone",
+        "paymentMode", "status", "items", "subtotal", "taxTotal",
+        "discount", "grandTotal", "amountPaid", "notes",
+        "cashierId", "cashierName", "createdAt", "updatedAt"
+      ]
+    },
+    "OrderDocument": {
+      "title": "OrderDocument",
+      "description": "Estimates/Quotations, Sale Orders, and Purchase Orders that do not affect stock or ledgers until converted.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "docType": { "type": "string", "enum": ["estimate", "sale_order", "purchase_order"] },
+        "taxSupplyType": { "type": "string", "enum": ["intrastate", "interstate"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "partyPhone": { "type": "string", "maxLength": 30 },
+        "partyGstin": { "type": "string", "maxLength": 20 },
+        "validUntil": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["open", "converted", "cancelled"] },
+        "convertedRefId": { "type": "string", "maxLength": 128 },
+        "convertedRefNumber": { "type": "string", "maxLength": 40 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "orderNumber", "docType", "taxSupplyType", "partyId",
+        "partyName", "partyPhone", "partyGstin", "validUntil", "status",
+        "items", "subtotal", "taxTotal", "discount", "grandTotal", "notes",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "PurchaseBill": {
+      "title": "PurchaseBill",
+      "description": "Supplier Purchase Bill or Purchase Return updating inventory stock, ITC tax register, and supplier payables.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "billNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "docType": { "type": "string", "enum": ["purchase_bill", "purchase_return"] },
+        "taxSupplyType": { "type": "string", "enum": ["intrastate", "interstate"] },
+        "supplierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierInvoiceNo": { "type": "string", "maxLength": 60 },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Cheque", "Credit"] },
+        "status": { "type": "string", "enum": ["paid", "pending", "returned"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "billNumber", "docType", "taxSupplyType", "supplierId",
+        "supplierName", "supplierGstin", "supplierInvoiceNo", "paymentMode", "status",
+        "items", "subtotal", "cgstTotal", "sgstTotal", "igstTotal", "taxTotal",
+        "discount", "grandTotal", "amountPaid", "notes", "recordedBy", "recordedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "FinanceAccount": {
+      "title": "FinanceAccount",
+      "description": "Cash-in-hand, bank account, UPI/card terminal, open cheque, or business loan account.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["cash", "bank", "upi_card", "cheque", "loan"] },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "accountNumber": { "type": "string", "maxLength": 40 },
+        "balance": { "type": "number" },
+        "chequeStatus": { "type": "string", "enum": ["open", "cleared", "bounced"] },
+        "chequeNumber": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "name", "type", "bankName", "accountNumber",
+        "balance", "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Categorized operating expense feeding into Net Profit & Loss and Cash Flow statements.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Cheque", "Credit"] },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "accountName": { "type": "string", "maxLength": 80 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "referenceNo": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "category", "title", "amount", "paymentMode",
+        "accountId", "accountName", "expenseDate", "referenceNo", "notes",
+        "recordedBy", "recordedByName", "createdAt"
+      ]
+    },
+    "OnlineOrder": {
+      "title": "OnlineOrder",
+      "description": "Digital catalog pickup or delivery order convertible to a final Sale Invoice in one click.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "deliveryAddress": { "type": "string", "maxLength": 300 },
+        "fulfillment": { "type": "string", "enum": ["pickup", "delivery"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "ready", "converted", "cancelled"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "convertedInvoiceId": { "type": "string", "maxLength": 128 },
+        "convertedInvoiceNumber": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "orderNumber", "customerName", "customerPhone", "deliveryAddress",
+        "fulfillment", "status", "items", "subtotal", "taxTotal", "grandTotal",
+        "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable transaction audit trail logging edits, cancellations, conversions, and deletions.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "action": { "type": "string", "enum": ["create", "update", "delete", "cancel", "convert", "payment", "backup", "reset"] },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["admin", "manager", "cashier", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "action", "entityType", "entityId", "summary",
+        "actorUid", "actorName", "actorRole", "createdAt"
+      ]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor or distributor account with running payable balance.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 254 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 300 },
+        "balancePayable": { "type": "number" },
+        "totalPurchased": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "name", "contactPerson", "phone", "email",
+        "gstin", "address", "balancePayable", "totalPurchased", "totalPaid",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "SupplierTransaction": {
+      "title": "SupplierTransaction",
+      "description": "Immutable supplier purchase, payment, return, or debit note ledger entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "supplierId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["purchase", "payment", "purchase_return", "debit_note"] },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Cheque", "Credit"] },
+        "referenceNo": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "supplierId", "supplierName", "type", "amount",
+        "paymentMode", "referenceNo", "notes", "recordedBy", "recordedByName", "createdAt"
+      ]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Automated daily or manual backup audit record with aggregate business totals.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "backupDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "trigger": { "type": "string", "enum": ["auto-daily", "manual"] },
+        "productCount": { "type": "number" },
+        "invoiceCount": { "type": "number" },
+        "supplierCount": { "type": "number" },
+        "totalRevenue": { "type": "number" },
+        "totalStockValue": { "type": "number" },
+        "totalPayables": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "backupDate", "trigger", "productCount", "invoiceCount",
+        "supplierCount", "totalRevenue", "totalStockValue", "totalPayables",
+        "createdBy", "createdByName", "createdAt"
+      ]
+    },
+    "DevicePairing": {
+      "title": "DevicePairing",
+      "description": "Short-lived single-use QR pairing code issued by an Admin to link another device.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "code": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assignedRole": { "type": "string", "enum": ["admin", "manager", "cashier", "viewer"] },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "expiresAtMs": { "type": "number" },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimedByEmail": { "type": "string", "maxLength": 254 },
+        "claimedDeviceName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "code", "ownerUid", "ownerEmail", "ownerName",
+        "assignedRole", "status", "expiresAtMs", "claimedByUid",
+        "claimedByEmail", "claimedDeviceName", "createdAt", "updatedAt"
+      ]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "Registered desktop, tablet, or mobile terminal synced to the workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "syncOwnerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin", "manager", "cashier", "viewer"] },
+        "pairedViaQr": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "deviceId", "deviceName", "userUid", "userEmail",
+        "syncOwnerEmail", "role", "pairedViaQr", "status",
+        "lastActiveAt", "createdAt", "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Retail customer account with running Udhari (credit due) balance, total billed, and payments received.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "balanceDue": { "type": "number" },
+        "totalBilled": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "name", "phone", "address", "balanceDue",
+        "totalBilled", "totalPaid", "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "CustomerTransaction": {
+      "title": "CustomerTransaction",
+      "description": "Immutable customer Udhari, Jama (payment), or Credit Note ledger entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["amul-main"] },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["udhari", "payment", "credit_note"] },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Credit"] },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId", "customerId", "customerName", "type", "amount",
+        "paymentMode", "invoiceId", "invoiceNumber", "notes",
+        "recordedBy", "recordedByName", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Staff user accounts and RBAC roles." },
+    "/users/{userId}/private/{docId}": { "schema": { "$ref": "#/entities/UserSecuritySettings" }, "description": "Isolated per-user password/PIN lock configuration." },
+    "/device_pairings/{pairingId}": { "schema": { "$ref": "#/entities/DevicePairing" }, "description": "Short-lived single-use QR pairing codes for multi-device linking." },
+    "/linked_devices/{deviceId}": { "schema": { "$ref": "#/entities/LinkedDevice" }, "description": "Linked devices actively syncing with the workspace." },
+    "/team_invites/{inviteId}": { "schema": { "$ref": "#/entities/TeamInvite" }, "description": "Admin-managed role invitations for staff members." },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/WorkspaceSettings" }, "description": "Global business profile, custom receipt logo, dual QR links, online store, and automated backup preferences." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Inventory products catalog with HSN/SAC, MRP, dual units, batch, expiry, and serial numbers." },
+    "/invoices/{invoiceId}": { "schema": { "$ref": "#/entities/Invoice" }, "description": "GST/Non-GST Sale Invoices, POS receipts, and Delivery Challans." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/OrderDocument" }, "description": "Estimates/Quotations, Sale Orders, and Purchase Orders." },
+    "/purchase_bills/{billId}": { "schema": { "$ref": "#/entities/PurchaseBill" }, "description": "Supplier Purchase Bills and Purchase Returns." },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Customer Udhari (credit ledger) accounts." },
+    "/customer_transactions/{txId}": { "schema": { "$ref": "#/entities/CustomerTransaction" }, "description": "Immutable customer Udhari, payment receipt, and credit note entries." },
+    "/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/Supplier" }, "description": "Vendor and distributor accounts." },
+    "/supplier_transactions/{txId}": { "schema": { "$ref": "#/entities/SupplierTransaction" }, "description": "Immutable supplier purchase, payment, return, and debit note ledger entries." },
+    "/finance_accounts/{accountId}": { "schema": { "$ref": "#/entities/FinanceAccount" }, "description": "Cash-in-hand, bank accounts, UPI/card, open cheques, and loan accounts." },
+    "/expenses/{expenseId}": { "schema": { "$ref": "#/entities/ExpenseRecord" }, "description": "Categorized business operating expenses." },
+    "/online_orders/{orderId}": { "schema": { "$ref": "#/entities/OnlineOrder" }, "description": "Digital catalog pickup and delivery orders." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable audit trail of edits, cancellations, conversions, and deletions." },
+    "/backups/{backupId}": { "schema": { "$ref": "#/entities/BackupRecord" }, "description": "Automated daily and manual backup audit snapshots." }
+  }
+}

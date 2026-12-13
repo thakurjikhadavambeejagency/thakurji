@@ -1,0 +1,8 @@
+{
+  "name": "Amul Billing App",
+  "description": "Multi-user stock management, GST billing, supplier accounting, real-time sales analytics, PDF & Excel reporting, automated daily backups, password protection, cloud sync, and offline support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1177 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Primitives & Identity Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0 && val <= 1000000000;
+    }
+
+    function isSignedNumber(val) {
+      return val is number && val >= -1000000000 && val <= 1000000000;
+    }
+
+    function isSafeReceiptLogo(val) {
+      return val is string && val.size() <= 65000 && (
+        val == '' ||
+        (val.size() > 23 && (
+          val[0:22] == 'data:image/png;base64,' ||
+          val[0:23] == 'data:image/jpeg;base64,' ||
+          val[0:23] == 'data:image/webp;base64,'
+        ))
+      );
+    }
+
+    function isSafeHttpUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' ||
+        val.matches('^https?://.*')
+      );
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'thakurjikhadavambeejagency@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function userIsActive() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerifiedUser() && hasUserDoc() && userIsActive() && userRole() == 'admin');
+    }
+
+    function isManager() {
+      return isVerifiedUser() && hasUserDoc() && userIsActive() && userRole() == 'manager';
+    }
+
+    function isCashier() {
+      return isVerifiedUser() && hasUserDoc() && userIsActive() && userRole() == 'cashier';
+    }
+
+    function isViewer() {
+      return isVerifiedUser() && hasUserDoc() && userIsActive() && userRole() == 'viewer';
+    }
+
+    function isAdminOrManager() {
+      return isAdmin() || isManager();
+    }
+
+    function isAdminOrManagerOrCashier() {
+      return isAdmin() || isManager() || isCashier();
+    }
+
+    function isAdminOrManagerOrViewer() {
+      return isAdmin() || isManager() || isViewer();
+    }
+
+    function isActiveStaff() {
+      return isAdmin() || (isVerifiedUser() && hasUserDoc() && userIsActive() && userRole() in ['admin', 'manager', 'cashier', 'viewer']);
+    }
+
+    // Verifies atomic QR pairing claim when onboarding a second device with a valid Admin-issued pairing code
+    function isValidAtomicQrRoleClaim(data) {
+      return 'pairedWithCode' in data &&
+        isValidId(data.pairedWithCode) &&
+        exists(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)) &&
+        get(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)).data.status == 'pending' &&
+        get(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)).data.expiresAtMs >= request.time.toMillis() &&
+        get(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)).data.assignedRole == data.role &&
+        getAfter(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)).data.status == 'claimed' &&
+        getAfter(/databases/$(database)/documents/device_pairings/$(data.pairedWithCode)).data.claimedByUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'isActive', 'pairedWithCode', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isNonEmptyString(data.email, 254) &&
+        isNonEmptyString(data.displayName, 100) &&
+        data.role in ['admin', 'manager', 'cashier', 'viewer'] &&
+        data.isActive is bool &&
+        (!('pairedWithCode' in data) || isBoundedString(data.pairedWithCode, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSecuritySettings(data) {
+      return data.keys().hasAll(['uid', 'lockEnabled', 'pinHash', 'autoLockMinutes', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'lockEnabled', 'pinHash', 'autoLockMinutes', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.lockEnabled is bool &&
+        isBoundedString(data.pinHash, 128) &&
+        (data.autoLockMinutes is int || data.autoLockMinutes is float) &&
+        data.autoLockMinutes >= 0 && data.autoLockMinutes <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeamInvite(data) {
+      return data.keys().hasAll(['workspaceId', 'email', 'displayName', 'role', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'email', 'displayName', 'role', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.email, 254) &&
+        isNonEmptyString(data.displayName, 100) &&
+        data.role in ['admin', 'manager', 'cashier', 'viewer'] &&
+        isValidId(data.invitedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDevicePairing(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'code', 'ownerUid', 'ownerEmail', 'ownerName',
+          'assignedRole', 'status', 'expiresAtMs', 'claimedByUid',
+          'claimedByEmail', 'claimedDeviceName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'code', 'ownerUid', 'ownerEmail', 'ownerName',
+          'assignedRole', 'status', 'expiresAtMs', 'claimedByUid',
+          'claimedByEmail', 'claimedDeviceName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isValidId(data.code) && data.code.size() >= 8 && data.code.size() <= 32 &&
+        isValidId(data.ownerUid) &&
+        isNonEmptyString(data.ownerEmail, 254) &&
+        isNonEmptyString(data.ownerName, 100) &&
+        data.assignedRole in ['admin', 'manager', 'cashier', 'viewer'] &&
+        data.status in ['pending', 'claimed', 'revoked'] &&
+        (data.expiresAtMs is int || data.expiresAtMs is float) &&
+        data.expiresAtMs > 0 && data.expiresAtMs <= 4102444800000 &&
+        isBoundedString(data.claimedByUid, 128) &&
+        isBoundedString(data.claimedByEmail, 254) &&
+        isBoundedString(data.claimedDeviceName, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLinkedDevice(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'deviceId', 'deviceName', 'userUid', 'userEmail',
+          'syncOwnerEmail', 'role', 'pairedViaQr', 'status',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'deviceId', 'deviceName', 'userUid', 'userEmail',
+          'syncOwnerEmail', 'role', 'pairedViaQr', 'status',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isValidId(data.deviceId) &&
+        isNonEmptyString(data.deviceName, 100) &&
+        isValidId(data.userUid) &&
+        isNonEmptyString(data.userEmail, 254) &&
+        isNonEmptyString(data.syncOwnerEmail, 254) &&
+        data.role in ['admin', 'manager', 'cashier', 'viewer'] &&
+        data.pairedViaQr is bool &&
+        data.status in ['active', 'revoked'] &&
+        data.lastActiveAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceSettings(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'businessName', 'gstin', 'phone', 'address',
+          'invoicePrefix', 'autoBackupEnabled', 'backupRetentionDays',
+          'lastAutoBackupDate', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'businessName', 'gstin', 'phone', 'address', 'stateName',
+          'invoicePrefix', 'invoiceTheme', 'autoBackupEnabled', 'backupRetentionDays',
+          'lastAutoBackupDate', 'receiptLogoDataUrl', 'ratingQrUrl',
+          'ratingQrLabel', 'upiId', 'upiPayeeName', 'upiQrLabel',
+          'storeEnabled', 'storeTagline', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.businessName, 120) &&
+        isBoundedString(data.gstin, 20) &&
+        isBoundedString(data.phone, 30) &&
+        isBoundedString(data.address, 300) &&
+        (!('stateName' in data) || isBoundedString(data.stateName, 60)) &&
+        isNonEmptyString(data.invoicePrefix, 16) &&
+        (!('invoiceTheme' in data) || data.invoiceTheme in ['classic', 'modern', 'minimal']) &&
+        data.autoBackupEnabled is bool &&
+        (data.backupRetentionDays is int || data.backupRetentionDays is float) &&
+        data.backupRetentionDays >= 1 && data.backupRetentionDays <= 365 &&
+        isBoundedString(data.lastAutoBackupDate, 20) &&
+        (!('receiptLogoDataUrl' in data) || isSafeReceiptLogo(data.receiptLogoDataUrl)) &&
+        (!('ratingQrUrl' in data) || isSafeHttpUrl(data.ratingQrUrl, 260)) &&
+        (!('ratingQrLabel' in data) || isBoundedString(data.ratingQrLabel, 48)) &&
+        (!('upiId' in data) || isBoundedString(data.upiId, 100)) &&
+        (!('upiPayeeName' in data) || isBoundedString(data.upiPayeeName, 100)) &&
+        (!('upiQrLabel' in data) || isBoundedString(data.upiQrLabel, 48)) &&
+        (!('storeEnabled' in data) || data.storeEnabled is bool) &&
+        (!('storeTagline' in data) || isBoundedString(data.storeTagline, 140)) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'sku', 'name', 'category', 'unit',
+          'costPrice', 'sellingPrice', 'gstRate', 'stockQty', 'minStockLevel',
+          'supplierId', 'supplierName', 'batchNo', 'expiryDate',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'sku', 'barcode', 'hsnCode', 'name', 'category', 'unit',
+          'secondaryUnit', 'conversionRate', 'secondarySellingPrice',
+          'mrp', 'costPrice', 'sellingPrice', 'gstRate', 'stockQty', 'minStockLevel',
+          'supplierId', 'supplierName', 'batchNo', 'expiryDate', 'serialNumbers',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.sku, 40) &&
+        (!('barcode' in data) || isBoundedString(data.barcode, 60)) &&
+        (!('hsnCode' in data) || isBoundedString(data.hsnCode, 20)) &&
+        isNonEmptyString(data.name, 140) &&
+        isNonEmptyString(data.category, 60) &&
+        isNonEmptyString(data.unit, 30) &&
+        (!('secondaryUnit' in data) || isBoundedString(data.secondaryUnit, 30)) &&
+        (!('conversionRate' in data) || isNonNegativeNumber(data.conversionRate)) &&
+        (!('secondarySellingPrice' in data) || isNonNegativeNumber(data.secondarySellingPrice)) &&
+        (!('mrp' in data) || isNonNegativeNumber(data.mrp)) &&
+        isNonNegativeNumber(data.costPrice) &&
+        isNonNegativeNumber(data.sellingPrice) &&
+        isNonNegativeNumber(data.gstRate) && data.gstRate <= 28 &&
+        isNonNegativeNumber(data.stockQty) &&
+        isNonNegativeNumber(data.minStockLevel) &&
+        isBoundedString(data.supplierId, 128) &&
+        isBoundedString(data.supplierName, 120) &&
+        isBoundedString(data.batchNo, 60) &&
+        isBoundedString(data.expiryDate, 20) &&
+        (!('serialNumbers' in data) || isBoundedString(data.serialNumbers, 300)) &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFirstLineItem(item) {
+      return item is map &&
+        item.keys().hasAll(['productId', 'sku', 'name', 'unit', 'qty', 'unitPrice', 'gstRate', 'lineTax', 'lineTotal']) &&
+        item.keys().hasOnly([
+          'productId', 'sku', 'hsnCode', 'name', 'unit', 'qty', 'mrp',
+          'unitPrice', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount',
+          'lineTax', 'lineTotal', 'stockDeductionQty', 'packInfo', 'costPriceSnapshot'
+        ]) &&
+        isNonEmptyString(item.productId, 128) &&
+        isNonEmptyString(item.sku, 40) &&
+        isNonEmptyString(item.name, 140) &&
+        isNonEmptyString(item.unit, 30) &&
+        (!('hsnCode' in item) || isBoundedString(item.hsnCode, 20)) &&
+        (!('packInfo' in item) || isBoundedString(item.packInfo, 50)) &&
+        item.qty is number && item.qty > 0 &&
+        item.unitPrice is number && item.unitPrice >= 0 &&
+        item.gstRate is number && item.gstRate >= 0 &&
+        item.lineTax is number && item.lineTax >= 0 &&
+        item.lineTotal is number && item.lineTotal >= 0;
+    }
+
+    function isValidLineItems(items) {
+      return items is list &&
+        items.size() >= 1 &&
+        items.size() <= 50 &&
+        isValidFirstLineItem(items[0]);
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'invoiceNumber', 'customerName', 'customerPhone',
+          'paymentMode', 'status', 'items', 'subtotal', 'taxTotal',
+          'discount', 'grandTotal', 'amountPaid', 'notes',
+          'cashierId', 'cashierName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'invoiceNumber', 'docType', 'taxSupplyType', 'invoiceTheme',
+          'customerId', 'customerName', 'customerPhone', 'customerGstin',
+          'paymentMode', 'status', 'items', 'subtotal', 'cgstTotal', 'sgstTotal', 'igstTotal',
+          'taxTotal', 'discount', 'grandTotal', 'amountPaid', 'notes',
+          'ewayBillNo', 'vehicleNo', 'transporterName', 'irn',
+          'cashierId', 'cashierName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.invoiceNumber, 40) &&
+        isNonEmptyString(data.customerName, 120) &&
+        isBoundedString(data.customerPhone, 30) &&
+        isBoundedString(data.notes, 300) &&
+        (!('customerId' in data) || isBoundedString(data.customerId, 128)) &&
+        (!('customerGstin' in data) || isBoundedString(data.customerGstin, 20)) &&
+        (!('ewayBillNo' in data) || isBoundedString(data.ewayBillNo, 40)) &&
+        (!('vehicleNo' in data) || isBoundedString(data.vehicleNo, 30)) &&
+        (!('transporterName' in data) || isBoundedString(data.transporterName, 100)) &&
+        (!('irn' in data) || isBoundedString(data.irn, 80)) &&
+        data.paymentMode in ['Cash', 'UPI', 'Card', 'Credit'] &&
+        data.status in ['paid', 'pending', 'cancelled'] &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.taxTotal is number && data.taxTotal >= 0 &&
+        data.discount is number && data.discount >= 0 &&
+        data.grandTotal is number && data.grandTotal >= 0 &&
+        data.amountPaid is number && data.amountPaid >= 0 &&
+        isValidId(data.cashierId) &&
+        isNonEmptyString(data.cashierName, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidLineItems(data.items);
+    }
+
+    function isValidOrderDocument(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'orderNumber', 'docType', 'taxSupplyType', 'partyId',
+          'partyName', 'partyPhone', 'partyGstin', 'validUntil', 'status',
+          'items', 'subtotal', 'taxTotal', 'discount', 'grandTotal', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'orderNumber', 'docType', 'taxSupplyType', 'partyId',
+          'partyName', 'partyPhone', 'partyGstin', 'validUntil', 'status',
+          'convertedRefId', 'convertedRefNumber',
+          'items', 'subtotal', 'taxTotal', 'discount', 'grandTotal', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.orderNumber, 40) &&
+        data.docType in ['estimate', 'sale_order', 'purchase_order'] &&
+        data.taxSupplyType in ['intrastate', 'interstate'] &&
+        isBoundedString(data.partyId, 128) &&
+        isNonEmptyString(data.partyName, 120) &&
+        isBoundedString(data.partyPhone, 30) &&
+        isBoundedString(data.partyGstin, 20) &&
+        isBoundedString(data.validUntil, 20) &&
+        data.status in ['open', 'converted', 'cancelled'] &&
+        (!('convertedRefId' in data) || isBoundedString(data.convertedRefId, 128)) &&
+        (!('convertedRefNumber' in data) || isBoundedString(data.convertedRefNumber, 40)) &&
+        isValidLineItems(data.items) &&
+        isNonNegativeNumber(data.subtotal) &&
+        isNonNegativeNumber(data.taxTotal) &&
+        isNonNegativeNumber(data.discount) &&
+        isNonNegativeNumber(data.grandTotal) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.createdBy) &&
+        isNonEmptyString(data.createdByName, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseBill(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'billNumber', 'docType', 'taxSupplyType', 'supplierId',
+          'supplierName', 'supplierGstin', 'supplierInvoiceNo', 'paymentMode', 'status',
+          'items', 'subtotal', 'cgstTotal', 'sgstTotal', 'igstTotal', 'taxTotal',
+          'discount', 'grandTotal', 'amountPaid', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'billNumber', 'docType', 'taxSupplyType', 'supplierId',
+          'supplierName', 'supplierGstin', 'supplierInvoiceNo', 'paymentMode', 'status',
+          'items', 'subtotal', 'cgstTotal', 'sgstTotal', 'igstTotal', 'taxTotal',
+          'discount', 'grandTotal', 'amountPaid', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.billNumber, 40) &&
+        data.docType in ['purchase_bill', 'purchase_return'] &&
+        data.taxSupplyType in ['intrastate', 'interstate'] &&
+        isValidId(data.supplierId) &&
+        isNonEmptyString(data.supplierName, 120) &&
+        isBoundedString(data.supplierGstin, 20) &&
+        isBoundedString(data.supplierInvoiceNo, 60) &&
+        data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Credit'] &&
+        data.status in ['paid', 'pending', 'returned'] &&
+        isValidLineItems(data.items) &&
+        isNonNegativeNumber(data.subtotal) &&
+        isNonNegativeNumber(data.cgstTotal) &&
+        isNonNegativeNumber(data.sgstTotal) &&
+        isNonNegativeNumber(data.igstTotal) &&
+        isNonNegativeNumber(data.taxTotal) &&
+        isNonNegativeNumber(data.discount) &&
+        isNonNegativeNumber(data.grandTotal) &&
+        isNonNegativeNumber(data.amountPaid) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.recordedBy) &&
+        isNonEmptyString(data.recordedByName, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceAccount(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'name', 'type', 'bankName', 'accountNumber',
+          'balance', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'name', 'type', 'bankName', 'accountNumber',
+          'balance', 'chequeStatus', 'chequeNumber', 'dueDate',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.name, 80) &&
+        data.type in ['cash', 'bank', 'upi_card', 'cheque', 'loan'] &&
+        isBoundedString(data.bankName, 80) &&
+        isBoundedString(data.accountNumber, 40) &&
+        isSignedNumber(data.balance) &&
+        (!('chequeStatus' in data) || data.chequeStatus in ['open', 'cleared', 'bounced']) &&
+        (!('chequeNumber' in data) || isBoundedString(data.chequeNumber, 40)) &&
+        (!('dueDate' in data) || isBoundedString(data.dueDate, 20)) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'category', 'title', 'amount', 'paymentMode',
+          'accountId', 'accountName', 'expenseDate', 'referenceNo', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'category', 'title', 'amount', 'paymentMode',
+          'accountId', 'accountName', 'expenseDate', 'referenceNo', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.category, 60) &&
+        isNonEmptyString(data.title, 140) &&
+        isNonNegativeNumber(data.amount) && data.amount > 0 &&
+        data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Credit'] &&
+        isBoundedString(data.accountId, 128) &&
+        isBoundedString(data.accountName, 80) &&
+        isNonEmptyString(data.expenseDate, 20) &&
+        isBoundedString(data.referenceNo, 60) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.recordedBy) &&
+        isNonEmptyString(data.recordedByName, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOnlineOrder(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'orderNumber', 'customerName', 'customerPhone',
+          'deliveryAddress', 'fulfillment', 'status', 'items',
+          'subtotal', 'taxTotal', 'grandTotal', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'orderNumber', 'customerName', 'customerPhone',
+          'deliveryAddress', 'fulfillment', 'status', 'items',
+          'subtotal', 'taxTotal', 'grandTotal', 'convertedInvoiceId', 'convertedInvoiceNumber',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.orderNumber, 40) &&
+        isNonEmptyString(data.customerName, 120) &&
+        isBoundedString(data.customerPhone, 30) &&
+        isBoundedString(data.deliveryAddress, 300) &&
+        data.fulfillment in ['pickup', 'delivery'] &&
+        data.status in ['pending', 'accepted', 'ready', 'converted', 'cancelled'] &&
+        isValidLineItems(data.items) &&
+        isNonNegativeNumber(data.subtotal) &&
+        isNonNegativeNumber(data.taxTotal) &&
+        isNonNegativeNumber(data.grandTotal) &&
+        (!('convertedInvoiceId' in data) || isBoundedString(data.convertedInvoiceId, 128)) &&
+        (!('convertedInvoiceNumber' in data) || isBoundedString(data.convertedInvoiceNumber, 40)) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'action', 'entityType', 'entityId', 'summary',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'action', 'entityType', 'entityId', 'summary',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        data.action in ['create', 'update', 'delete', 'cancel', 'convert', 'payment', 'backup', 'reset'] &&
+        isNonEmptyString(data.entityType, 40) &&
+        isBoundedString(data.entityId, 128) &&
+        isNonEmptyString(data.summary, 300) &&
+        isValidId(data.actorUid) &&
+        isNonEmptyString(data.actorName, 100) &&
+        data.actorRole in ['admin', 'manager', 'cashier', 'viewer'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'name', 'phone', 'address',
+          'balanceDue', 'totalBilled', 'totalPaid', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'name', 'phone', 'address',
+          'balanceDue', 'totalBilled', 'totalPaid', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.name, 120) &&
+        isBoundedString(data.phone, 30) &&
+        isBoundedString(data.address, 300) &&
+        isSignedNumber(data.balanceDue) &&
+        isNonNegativeNumber(data.totalBilled) &&
+        isNonNegativeNumber(data.totalPaid) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerTransaction(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'customerId', 'customerName', 'type', 'amount',
+          'paymentMode', 'invoiceId', 'invoiceNumber', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'customerId', 'customerName', 'type', 'amount',
+          'paymentMode', 'invoiceId', 'invoiceNumber', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isValidId(data.customerId) &&
+        isNonEmptyString(data.customerName, 120) &&
+        data.type in ['udhari', 'payment', 'credit_note'] &&
+        isNonNegativeNumber(data.amount) && data.amount > 0 &&
+        data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Credit'] &&
+        isBoundedString(data.invoiceId, 128) &&
+        isBoundedString(data.invoiceNumber, 40) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.recordedBy) &&
+        isNonEmptyString(data.recordedByName, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'name', 'contactPerson', 'phone', 'email',
+          'gstin', 'address', 'balancePayable', 'totalPurchased', 'totalPaid',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'name', 'contactPerson', 'phone', 'email',
+          'gstin', 'address', 'balancePayable', 'totalPurchased', 'totalPaid',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.name, 120) &&
+        isBoundedString(data.contactPerson, 100) &&
+        isBoundedString(data.phone, 30) &&
+        isBoundedString(data.email, 254) &&
+        isBoundedString(data.gstin, 20) &&
+        isBoundedString(data.address, 300) &&
+        isSignedNumber(data.balancePayable) &&
+        isNonNegativeNumber(data.totalPurchased) &&
+        isNonNegativeNumber(data.totalPaid) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupplierTransaction(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'supplierId', 'supplierName', 'type', 'amount',
+          'paymentMode', 'referenceNo', 'notes', 'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'supplierId', 'supplierName', 'type', 'amount',
+          'paymentMode', 'referenceNo', 'notes', 'recordedBy', 'recordedByName', 'createdAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isValidId(data.supplierId) &&
+        isNonEmptyString(data.supplierName, 120) &&
+        data.type in ['purchase', 'payment', 'purchase_return', 'debit_note'] &&
+        isNonNegativeNumber(data.amount) && data.amount > 0 &&
+        data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Credit'] &&
+        isBoundedString(data.referenceNo, 60) &&
+        isBoundedString(data.notes, 300) &&
+        isValidId(data.recordedBy) &&
+        isNonEmptyString(data.recordedByName, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'backupDate', 'trigger',
+          'productCount', 'invoiceCount', 'supplierCount',
+          'totalRevenue', 'totalStockValue', 'totalPayables',
+          'createdBy', 'createdByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'backupDate', 'trigger',
+          'productCount', 'invoiceCount', 'supplierCount',
+          'totalRevenue', 'totalStockValue', 'totalPayables',
+          'createdBy', 'createdByName', 'createdAt'
+        ]) &&
+        data.workspaceId == 'amul-main' &&
+        isNonEmptyString(data.backupDate, 20) &&
+        data.trigger in ['auto-daily', 'manual'] &&
+        isNonNegativeNumber(data.productCount) &&
+        isNonNegativeNumber(data.invoiceCount) &&
+        isNonNegativeNumber(data.supplierCount) &&
+        isNonNegativeNumber(data.totalRevenue) &&
+        isNonNegativeNumber(data.totalStockValue) &&
+        isSignedNumber(data.totalPayables) &&
+        isValidId(data.createdBy) &&
+        isNonEmptyString(data.createdByName, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && isBootstrappedAdmin() && incoming().role == 'admin' && incoming().isActive == true) ||
+          (isOwner(userId) && incoming().role == 'viewer' && incoming().isActive == true && incoming().email == request.auth.token.email) ||
+          (isOwner(userId) && incoming().isActive == true && incoming().email == request.auth.token.email && isValidAtomicQrRoleClaim(incoming())) ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().isActive == true && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'pairedWithCode', 'isActive', 'updatedAt']) && isValidAtomicQrRoleClaim(incoming())) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'isActive', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidSecuritySettings(incoming()) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidSecuritySettings(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lockEnabled', 'pinHash', 'autoLockMinutes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+    }
+
+    match /device_pairings/{pairingId} {
+      allow get: if isValidId(pairingId) && isVerifiedUser() && (
+        isAdmin() ||
+        existing().claimedByUid == request.auth.uid ||
+        (existing().status == 'pending' && existing().expiresAtMs >= request.time.toMillis())
+      );
+      allow list: if isVerifiedUser() && isAdmin() && resource.data.workspaceId == 'amul-main';
+
+      allow create: if isVerifiedUser() &&
+        isValidId(pairingId) &&
+        isValidDevicePairing(incoming()) &&
+        incoming().code == pairingId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email &&
+        incoming().status == 'pending' &&
+        incoming().claimedByUid == '' &&
+        incoming().claimedByEmail == '' &&
+        incoming().claimedDeviceName == '' &&
+        incoming().expiresAtMs > request.time.toMillis() &&
+        incoming().expiresAtMs <= request.time.toMillis() + 960000 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(pairingId) &&
+        isValidDevicePairing(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().code == existing().code &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().ownerName == existing().ownerName &&
+        incoming().assignedRole == existing().assignedRole &&
+        incoming().expiresAtMs == existing().expiresAtMs &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (existing().status == 'pending' &&
+            existing().expiresAtMs >= request.time.toMillis() &&
+            incoming().status == 'claimed' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().claimedByEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedByEmail', 'claimedDeviceName', 'updatedAt'])) ||
+          (isAdmin() &&
+            existing().status == 'pending' &&
+            incoming().status == 'revoked' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(pairingId) && isAdmin();
+    }
+
+    match /linked_devices/{deviceId} {
+      allow get: if isValidId(deviceId) && (isAdmin() || (isVerifiedUser() && existing().userUid == request.auth.uid));
+      allow list: if isVerifiedUser() && (
+        (isAdmin() && resource.data.workspaceId == 'amul-main') ||
+        resource.data.userUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(deviceId) &&
+        isValidLinkedDevice(incoming()) &&
+        incoming().deviceId == deviceId &&
+        incoming().userUid == request.auth.uid &&
+        incoming().userEmail == request.auth.token.email &&
+        incoming().status == 'active' &&
+        incoming().lastActiveAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isActiveStaff();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(deviceId) &&
+        isValidLinkedDevice(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().userUid == existing().userUid &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (existing().userUid == request.auth.uid &&
+            existing().status == 'active' &&
+            incoming().lastActiveAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'role', 'pairedViaQr', 'lastActiveAt', 'updatedAt'])) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'deviceName', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(deviceId) && (isAdmin() || (isVerifiedUser() && existing().userUid == request.auth.uid));
+    }
+
+    match /team_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isVerifiedUser() && isAdmin() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidTeamInvite(incoming()) &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidTeamInvite(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().invitedBy == existing().invitedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']);
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveStaff();
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        settingId == 'workspace' &&
+        isValidWorkspaceSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager();
+      allow update: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        settingId == 'workspace' &&
+        isValidWorkspaceSettings(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'gstin', 'phone', 'address', 'stateName', 'invoicePrefix',
+            'invoiceTheme', 'autoBackupEnabled', 'backupRetentionDays', 'lastAutoBackupDate',
+            'receiptLogoDataUrl', 'ratingQrUrl', 'ratingQrLabel',
+            'upiId', 'upiPayeeName', 'upiQrLabel', 'storeEnabled', 'storeTagline',
+            'updatedBy', 'updatedAt'
+          ])) ||
+          (isManager() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastAutoBackupDate', 'storeEnabled', 'storeTagline', 'updatedBy', 'updatedAt'
+          ]))
+        );
+      allow delete: if false;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        isAdminOrManager();
+      allow update: if isVerifiedUser() &&
+        isValidId(productId) &&
+        incoming().workspaceId == 'amul-main' &&
+        existing().workspaceId == 'amul-main' &&
+        incoming().updatedAt is timestamp && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']) &&
+            isNonNegativeNumber(incoming().stockQty) && (
+              isAdminOrManager() ||
+              (isCashier() && incoming().stockQty <= existing().stockQty)
+            )) ||
+          (isValidProduct(incoming()) &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().createdAt == existing().createdAt &&
+            isAdminOrManager() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'barcode', 'hsnCode', 'name', 'category', 'unit',
+              'secondaryUnit', 'conversionRate', 'secondarySellingPrice',
+              'mrp', 'costPrice', 'sellingPrice',
+              'gstRate', 'stockQty', 'minStockLevel', 'supplierId', 'supplierName',
+              'batchNo', 'expiryDate', 'serialNumbers', 'isActive', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(productId) && isAdminOrManager();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        incoming().cashierId == request.auth.uid &&
+        isValidInvoice(incoming()) &&
+        isAdminOrManagerOrCashier();
+      allow update: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        isValidInvoice(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().invoiceNumber == existing().invoiceNumber &&
+        incoming().cashierId == existing().cashierId &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName', 'customerPhone', 'customerGstin', 'paymentMode', 'status',
+            'amountPaid', 'notes', 'ewayBillNo', 'vehicleNo', 'transporterName', 'irn', 'updatedAt'
+          ])) ||
+          (isManager() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ewayBillNo', 'vehicleNo', 'transporterName', 'irn', 'updatedAt'
+          ])) ||
+          (existing().status == 'pending' &&
+            incoming().status in ['paid', 'pending'] &&
+            isAdminOrManagerOrCashier() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountPaid', 'paymentMode', 'updatedAt'])) ||
+          (existing().status != 'cancelled' &&
+            incoming().status == 'cancelled' &&
+            isAdminOrManager() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrderDocument(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManagerOrCashier();
+      allow update: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrderDocument(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().docType == existing().docType &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManagerOrCashier() && (
+          (existing().status == 'open' &&
+            incoming().status == 'converted' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedRefId', 'convertedRefNumber', 'updatedAt'])) ||
+          (existing().status == 'open' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderId) && isAdminOrManager();
+    }
+
+    match /purchase_bills/{billId} {
+      allow get: if isValidId(billId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(billId) &&
+        isValidPurchaseBill(incoming()) &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager() &&
+        existsAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId));
+      allow update: if isVerifiedUser() &&
+        isValidId(billId) &&
+        isValidPurchaseBill(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().billNumber == existing().billNumber &&
+        incoming().supplierId == existing().supplierId &&
+        incoming().recordedBy == existing().recordedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountPaid', 'paymentMode', 'notes', 'updatedAt']);
+      allow delete: if isValidId(billId) && isAdmin();
+    }
+
+    match /finance_accounts/{accountId} {
+      allow get: if isValidId(accountId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(accountId) &&
+        isValidFinanceAccount(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager();
+      allow update: if isVerifiedUser() &&
+        isValidId(accountId) &&
+        isValidFinanceAccount(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'type', 'bankName', 'accountNumber', 'balance',
+          'chequeStatus', 'chequeNumber', 'dueDate', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(accountId) && isAdmin();
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(expenseId) &&
+        isValidExpenseRecord(incoming()) &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdminOrManager();
+      allow update: if false;
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    match /online_orders/{orderId} {
+      allow get: if isValidId(orderId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOnlineOrder(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManagerOrCashier();
+      allow update: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOnlineOrder(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManagerOrCashier() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'convertedInvoiceId', 'convertedInvoiceNumber', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isActiveStaff();
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(customerId) &&
+        isValidCustomer(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        isAdminOrManagerOrCashier();
+      allow update: if isVerifiedUser() &&
+        isValidId(customerId) &&
+        incoming().workspaceId == 'amul-main' &&
+        existing().workspaceId == 'amul-main' &&
+        incoming().updatedAt is timestamp && (
+          (isAdminOrManagerOrCashier() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'balanceDue', 'totalBilled', 'totalPaid', 'updatedAt'
+            ]) &&
+            isSignedNumber(incoming().balanceDue) &&
+            isNonNegativeNumber(incoming().totalBilled) &&
+            isNonNegativeNumber(incoming().totalPaid)) ||
+          (isValidCustomer(incoming()) &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().createdAt == existing().createdAt && (
+              (isAdminOrManager() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'address', 'notes', 'updatedAt'
+              ])) ||
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'address', 'notes', 'balanceDue', 'totalBilled', 'totalPaid', 'updatedAt'
+              ]))
+            ))
+        );
+      allow delete: if isValidId(customerId) && isAdmin();
+    }
+
+    match /customer_transactions/{txId} {
+      allow get: if isValidId(txId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidCustomerTransaction(incoming()) &&
+        incoming().recordedBy == request.auth.uid &&
+        isAdminOrManagerOrCashier() &&
+        existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId));
+      allow update: if false;
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(supplierId) &&
+        isValidSupplier(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager();
+      allow update: if isVerifiedUser() &&
+        isValidId(supplierId) &&
+        isValidSupplier(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdminOrManager() && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'contactPerson', 'phone', 'email', 'gstin', 'address', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'balancePayable', 'totalPurchased', 'totalPaid', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    match /supplier_transactions/{txId} {
+      allow get: if isValidId(txId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidSupplierTransaction(incoming()) &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdminOrManager() &&
+        existsAfter(/databases/$(database)/documents/suppliers/$(incoming().supplierId));
+      allow update: if false;
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isAdminOrManagerOrViewer();
+      allow list: if isAdminOrManagerOrViewer() && resource.data.workspaceId == 'amul-main';
+      allow create: if isVerifiedUser() &&
+        isValidId(backupId) &&
+        isValidBackupRecord(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdminOrManager();
+      allow update: if false;
+      allow delete: if isValidId(backupId) && isAdmin();
+    }
+  }
+}
